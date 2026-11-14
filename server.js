@@ -28,6 +28,9 @@ const COMPLET_FILE = path.join(DATA_DIR, 'pi_complet.txt');
 const CALCULATOR_DIR = path.join(__dirname, 'calculator');
 const EXTERNAL_PI_FILE = process.env.PI_SOURCE_FILE || path.join(CALCULATOR_DIR, 'pi_complet.txt');
 const SSE_BLOCK_SIZE = 10; // décimales par événement SSE
+// La page n'affiche que la fin de la valeur (10 lignes de 100) : inutile d'envoyer
+// davantage. Un palier ajoute un million de décimales, qu'on ne diffuse pas en entier.
+const LIVE_TAIL = 1000;
 const CHUNK_STALE_AFTER_MS = Number(process.env.CHUNK_STALE_AFTER_MS) || 15 * 60 * 1000;
 const HEARTBEAT_STALE_AFTER_MS = Number(process.env.HEARTBEAT_STALE_AFTER_MS) || 3 * 60 * 1000;
 
@@ -451,6 +454,7 @@ function broadcastFile(event, payload) {
 
 /* ── Streamer les nouvelles décimales depuis le fichier ── */
 function streamNewFileDigits(from, to) {
+  from = Math.max(from, to - LIVE_TAIL);
   const decimals = piDigits.slice(2 + from, 2 + to);
   if (!decimals) return;
 
@@ -635,10 +639,10 @@ app.get('/stream-continuous', (req, res) => {
     distribution: piDistribution,
   })}\n\n`);
 
-  // Catch-up : envoyer les 5 000 dernières décimales rapidement
+  // Catch-up : envoyer la fin de la valeur rapidement
   const existing = piDigits.slice(2);
   if (existing.length > 0) {
-    const TAIL = Math.min(5000, existing.length);
+    const TAIL = Math.min(LIVE_TAIL, existing.length);
     const tail = existing.slice(-TAIL);
     const offsetStart = existing.length - TAIL;
     for (let i = 0; i < tail.length; i += SSE_BLOCK_SIZE) {

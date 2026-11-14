@@ -63,52 +63,36 @@
   }
 
   /* ── État ── */
+  const LINE_DIGITS = 100;   // décimales par ligne, comme sur phi
+  const GROUP_DIGITS = 10;   // groupes alignés sur les rangs
+  const MAX_LINES = 10;      // fin de la valeur : 1 000 décimales au plus
+  const DIGIT_RENDER_DELAY = 45;
   let es = null;
-  let count = 0;
-  let currentRow = null;
-  let currentRowStartRank = 1;
-  let rowCellCount = 0;
-  let liveCounterCurrent = 0;
-  let liveCounterTarget = 0;
+  let nextRank = 0;          // rang attendu pour la prochaine décimale affichée
+  let latestEl = null;
   let digitQueue = [];
   let digitRenderTimer = null;
-  let latestDigitEl = null;
-  const DIGIT_RENDER_DELAY = 45;
-  let firstLoadComplete = false;
-  let catchUpRemaining = 0;
+  let caughtUp = false;
   let serverDistribution = new Array(10).fill(0);
   let serverTotalDigits = 0;
   let reconnectDelay = 2000;
-  let reconnectTimer = null;
-  let intentionalClose = false;
-  let statePoll = null;
 
-  /* ── Badges d'état ── */
-  function setStatus(state) {
-    const b = $('statusBadge');
-    b.className = 'badge ' + ({ live: 'on', connected: 'ok', error: 'warn', idle: '' }[state] || '');
-    $('statusText').textContent = { live: 'Retranscription en direct', connected: 'Connecté', error: 'Erreur', idle: 'Hors ligne' }[state] || 'Hors ligne';
-  }
-
+  /* ── État du calculateur (même badge que phi) ── */
   async function updateCalculatorStatus() {
-    const b = $('calcBadge');
+    const badge = $('calcStatus');
+    let state = 'unknown';
+    let title = 'Impossible de joindre le service de statut — voir le détail';
     try {
       const r = await fetch('/api/health/data', { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
-      const data = await r.json();
-      const calc = data.connections.calculator_to_server;
-      const cls = calc.status === 'connected' ? 'ok' : (calc.status === 'stale' ? 'warn' : '');
-      b.className = 'badge' + (cls ? ' ' + cls : '');
-      $('calcStatusText').textContent = calc.status === 'connected' ? 'Calcul actif'
-        : calc.status === 'stale' ? 'Calcul en pause'
-        : 'Calcul : inconnu';
+      const calc = (await r.json()).connections.calculator_to_server;
+      state = calc.status === 'connected' ? 'active' : calc.status === 'stale' ? 'paused' : 'unknown';
       const seen = calc.last_seen_at ? new Date(calc.last_seen_at).toLocaleString('fr-FR') : 'aucun signal reçu';
-      b.title = `Dernier signal du calculateur : ${seen}${calc.stage ? ' · ' + calc.stage : ''} — voir le détail`;
-    } catch {
-      b.className = 'badge';
-      $('calcStatusText').textContent = 'Calcul : inconnu';
-      b.title = 'Impossible de joindre le service de statut — voir le détail';
-    }
+      title = `Dernier signal du calculateur : ${seen}${calc.stage ? ' · ' + calc.stage : ''} — voir le détail`;
+    } catch {}
+    badge.dataset.state = state;
+    badge.title = title;
+    $('calcStatusText').textContent = { active: 'Calcul actif', paused: 'Calcul en pause', unknown: 'Calculateur : aucun signal' }[state];
   }
 
   /* ── Nombre en lettres (compteur) ── */
@@ -153,151 +137,86 @@
   }
 
   /* ── Compteur ── */
-  function updateLiveCounterDOM(n) {
-    $('liveCounter').textContent = fmt(n);
-    $('liveCounterWords').textContent = nombreEnLettres(n);
+  function updateCounter(n) {
+    $('latestTotal').textContent = n > 0 ? fmt(n) : '—';
+    $('latestTotalWords').textContent = n > 0 ? nombreEnLettres(n) : '';
   }
 
-  /* ── Dernière décimale ── */
-  let lastDigitTimer = null;
-  function showLastDigit(ch, rank) {
-    const box = $('lastDigit');
-    const v = $('lastDigitValue');
-    v.textContent = ch;
-    v.className = 'last-digit-value v' + ch;
-    $('lastDigitRank').textContent = `Rang #${fmt(rank)}`;
-    box.classList.add('on');
-    if (lastDigitTimer) clearTimeout(lastDigitTimer);
-    lastDigitTimer = setTimeout(() => box.classList.remove('on'), 2200);
+  /* ── Fin de la valeur, en lignes de 100 chiffres groupés par 10 ── */
+  function updateRange() {
+    const first = $('latestDigits').querySelector('.tail-rank');
+    $('latestRange').textContent = first
+      ? `Décimales n° ${first.textContent} à ${fmt(nextRank - 1)} (fichier pi_complet.txt)`
+      : '';
   }
 
-  /* ── Grille ── */
-  function ensureRow() {
-    if (currentRow && rowCellCount < 10) return;
-    if (currentRowStartRank > 1 && (currentRowStartRank - 1) % 100 === 0) {
-      const sep = document.createElement('div');
-      sep.className = 'century-rule';
-      sep.innerHTML = '<div class="line"></div><div class="text">' + fmt(currentRowStartRank - 1) + '</div><div class="line"></div>';
-      $('piStage').appendChild(sep);
+  function addDigit(ch, rank, animate) {
+    const box = $('latestDigits');
+    // Une décimale non contiguë (nouveau fichier, saut de rang) : on repart d'une zone vide.
+    if (rank !== nextRank) box.replaceChildren();
+    let line = box.lastElementChild;
+    if (!line || (rank - 1) % LINE_DIGITS === 0) {
+      line = document.createElement('div');
+      line.className = 'tail-line';
+      const label = document.createElement('span');
+      label.className = 'tail-rank';
+      label.textContent = fmt(rank);
+      const text = document.createElement('span');
+      text.className = 'tail-digits';
+      line.append(label, text);
+      box.appendChild(line);
+      while (box.childElementCount > MAX_LINES) box.firstElementChild.remove();
+    } else if ((rank - 1) % GROUP_DIGITS === 0) {
+      line.lastElementChild.append(' ');
     }
-    currentRow = document.createElement('div');
-    currentRow.className = 'pi-row';
-    const label = document.createElement('span');
-    label.className = 'row-label';
-    label.textContent = currentRowStartRank;
-    currentRow.appendChild(label);
-    $('piStage').appendChild(currentRow);
-    rowCellCount = 0;
+    const span = document.createElement('span');
+    span.className = 'v' + ch;
+    span.textContent = ch;
+    span.dataset.rank = rank;
+    line.lastElementChild.appendChild(span);
+    nextRank = rank + 1;
+    if (animate) markLatest(span);
+    else latestEl = span;
   }
 
-  function makeCell(ch, rank, animate) {
-    const cell = document.createElement('span');
-    cell.className = 'pi-cell';
-    const digit = document.createElement('span');
-    digit.className = 'pi-digit v' + ch + (animate ? ' new' : '');
-    digit.textContent = ch;
-    digit.dataset.rank = rank;
-    if (animate) setTimeout(() => digit.classList.remove('new'), 200);
-    const rk = document.createElement('span');
-    rk.className = 'pi-rank';
-    rk.textContent = rank;
-    cell.appendChild(digit);
-    cell.appendChild(rk);
-    return { cell, digit };
+  function markLatest(span) {
+    if (latestEl) { latestEl.classList.remove('tail-latest'); latestEl.removeAttribute('title'); }
+    latestEl = span;
+    span.classList.add('tail-latest');
+    span.title = `Dernière décimale retranscrite (n° ${fmt(Number(span.dataset.rank))})`;
   }
 
-  function markLatest(digit) {
-    if (latestDigitEl) latestDigitEl.classList.remove('latest');
-    latestDigitEl = digit;
-    requestAnimationFrame(() => digit.classList.add('latest'));
-  }
-
-  function appendBlockFast(block, offset) {
-    let last = null;
-    for (let i = 0; i < block.length; i++) {
-      const ch = block[i];
-      const rank = offset + i + 1;
-      ensureRow();
-      const { cell, digit } = makeCell(ch, rank, false);
-      currentRow.appendChild(cell);
-      last = digit;
-      count++;
-      rowCellCount++;
-      if (rowCellCount >= 10) currentRowStartRank = rank + 1;
-      liveCounterCurrent = rank;
-      liveCounterTarget = Math.max(liveCounterTarget, rank);
+  function appendBlock(block, offset, total) {
+    $('latestEmpty').hidden = true;
+    if (!caughtUp) {
+      // Rattrapage initial : affichage immédiat, sans animation
+      for (let i = 0; i < block.length; i++) addDigit(block[i], offset + i + 1, false);
+      if (offset + block.length >= total) {
+        caughtUp = true;
+        if (latestEl) markLatest(latestEl);
+      }
+      updateRange();
+      return;
     }
-    if (last) markLatest(last);
-    updateLiveCounterDOM(liveCounterCurrent);
-    scrollToLatest();
+    for (let i = 0; i < block.length; i++) digitQueue.push({ ch: block[i], rank: offset + i + 1 });
+    if (!digitRenderTimer) renderQueue();
   }
 
-  function renderNextDigit() {
-    if (digitQueue.length === 0) return;
-    const { ch, rank } = digitQueue.shift();
-    ensureRow();
-    const { cell, digit } = makeCell(ch, rank, true);
-    currentRow.appendChild(cell);
-    markLatest(digit);
-    count++;
-    rowCellCount++;
-    if (rowCellCount >= 10) currentRowStartRank = rank + 1;
-    liveCounterCurrent = rank;
-    liveCounterTarget = Math.max(liveCounterTarget, rank);
-    updateLiveCounterDOM(rank);
-    showLastDigit(ch, rank);
-    scrollToLatest();
-  }
-
-  function scheduleRenderNextDigit() {
-    if (digitQueue.length === 0) { digitRenderTimer = null; return; }
-    digitRenderTimer = setTimeout(() => { renderNextDigit(); scheduleRenderNextDigit(); }, DIGIT_RENDER_DELAY);
-  }
-
-  function appendBlock(block, offset, totalFromServer = 0) {
-    if (!firstLoadComplete) {
-      catchUpRemaining += block.length;
-      appendBlockFast(block, offset);
-      if (liveCounterCurrent >= totalFromServer - 1 || catchUpRemaining >= totalFromServer) firstLoadComplete = true;
-    } else {
-      for (let i = 0; i < block.length; i++) digitQueue.push({ ch: block[i], rank: offset + i + 1 });
-      if (!digitRenderTimer) scheduleRenderNextDigit();
-    }
-  }
-
-  // Marge sous laquelle on considère que le lecteur suit le direct : au-delà,
-  // c'est qu'il a remonté volontairement dans les décimales déjà tombées, et on
-  // ne lui reprend pas la main.
-  const SEUIL_SUIVI_DIRECT = 120;
-
-  function scrollToLatest() {
-    if (!latestDigitEl) return;
-    const stage = $('piStage');
-    if (!stage || !stage.contains(latestDigitEl)) return;
-
-    // On ne fait défiler QUE le conteneur des décimales. scrollIntoView() faisait
-    // défiler tous ses ancêtres, la fenêtre comprise : à chaque décimale rendue,
-    // la page sautait vers la zone π, arrachant le lecteur à la section qu'il
-    // était en train de lire (jusqu'à 694 px de remontée mesurés au chargement).
-    const suitLeDirect =
-      stage.scrollHeight - stage.scrollTop - stage.clientHeight <= SEUIL_SUIVI_DIRECT;
-    if (!suitLeDirect) return;
-
-    const zone = stage.getBoundingClientRect();
-    const cellule = latestDigitEl.getBoundingClientRect();
-    const debordeEnBas = cellule.bottom - zone.bottom;
-    const debordeEnHaut = zone.top - cellule.top;
-    if (debordeEnBas > 0) stage.scrollTop += debordeEnBas + 8;
-    else if (debordeEnHaut > 0) stage.scrollTop -= debordeEnHaut + 8;
+  function renderQueue() {
+    const item = digitQueue.shift();
+    if (!item) { digitRenderTimer = null; return; }
+    addDigit(item.ch, item.rank, true);
+    updateRange();
+    digitRenderTimer = setTimeout(renderQueue, DIGIT_RENDER_DELAY);
   }
 
   async function scrollToRank(rank) {
     const glow = (el) => {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      el.parentElement.classList.add('search-glow');
-      setTimeout(() => el.parentElement.classList.remove('search-glow'), 2500);
+      el.classList.add('search-glow');
+      setTimeout(() => el.classList.remove('search-glow'), 2500);
     };
-    const target = document.querySelector(`.pi-digit[data-rank="${rank}"]`);
+    const target = document.querySelector(`#latestDigits [data-rank="${rank}"]`);
     if (target) { glow(target); return; }
     toast(`Chargement de la zone autour de la décimale n°${fmt(rank)}…`, 'info');
     try {
@@ -305,151 +224,94 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const { block, offset } = await r.json();
       if (!block) { toast('Rang non encore disponible.', 'error'); return; }
-      $('piStage').innerHTML = '';
-      count = 0;
-      currentRow = null; currentRowStartRank = offset + 1; rowCellCount = 0;
-      appendBlockFast(block, offset);
-      const el = document.querySelector(`.pi-digit[data-rank="${rank}"]`);
+      // Les lignes restent alignées sur les centaines, comme pour le direct
+      nextRank = -1;
+      for (let i = 0; i < block.length; i++) addDigit(block[i], offset + i + 1, false);
+      updateRange();
+      const el = document.querySelector(`#latestDigits [data-rank="${rank}"]`);
       if (el) glow(el);
     } catch (err) {
       toast(`Impossible de charger la zone : ${err.message}`, 'error');
     }
   }
-  window.scrollToRank = scrollToRank;
 
-  /* ── Distribution ── */
-  let distRafPending = false;
+  /* ── Distribution (même rendu que phi) ── */
   function renderDist() {
     const box = $('distBox');
     if (serverTotalDigits === 0 || serverDistribution.every((c) => c === 0)) {
-      box.innerHTML = '<p class="tool-out">En attente du fichier π…</p>';
+      box.innerHTML = '<p class="tool-out">Statistiques indisponibles pour le moment.</p>';
       return;
     }
-    const total = Math.max(serverTotalDigits, 1);
-    const rows = serverDistribution.map((c, d) => ({ d, c, pct: (c / total) * 100 })).sort((a, b) => b.pct - a.pct);
-    box.innerHTML = rows.map(({ d, c, pct }) => `
+    const pctFmt = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+    box.innerHTML = serverDistribution
+      .map((c, d) => ({ d, c, pct: (c / serverTotalDigits) * 100 }))
+      .sort((a, b) => b.pct - a.pct)
+      .map(({ d, c, pct }) => `
       <div class="dist-row" title="${fmt(c)} occurrences">
-        <span class="dist-label v${d}">${d}</span>
-        <div class="dist-track"><div class="dist-fill v${d}" style="width:${Math.min(100, pct * 2)}%"></div></div>
-        <span class="dist-count">${pct.toFixed(2)} %</span>
+        <span class="v${d} dist-label">${d}</span>
+        <div class="dist-track"><div class="dist-fill bg-v${d}" style="width:${Math.min(100, pct * 5)}%"></div></div>
+        <span class="dist-count">${pct.toLocaleString('fr-FR', pctFmt)} %</span>
       </div>`).join('');
   }
-  function scheduleRenderDist() {
-    if (distRafPending) return;
-    distRafPending = true;
-    requestAnimationFrame(() => { renderDist(); distRafPending = false; });
-  }
 
-  /* ── Snapshots ── */
+  /* ── Téléchargements et date de mise à jour ── */
   async function loadSnapshots() {
+    const link = $('snapshotPalier');
     try {
       const { snapshots } = await (await fetch('/snapshots')).json();
-      if (!snapshots.length) { $('snapshotList').innerHTML = '<p class="tool-out">Aucun palier figé pour le moment.</p>'; return; }
-      $('snapshotList').innerHTML = snapshots.slice().reverse().map((s) => `
-        <div class="snapshot-row" title="Dernier palier — ${fmt(s.n)} décimales">
-          <span class="n">${fmt(s.n)}</span>
-          <span class="unit">décimales</span>
-          <a class="btn btn-secondary btn-sm" href="/snapshot/${s.n}" download="pi_${s.n}.txt"><span aria-hidden="true">⬇</span> Télécharger</a>
-        </div>`).join('');
-    } catch { $('snapshotList').innerHTML = ''; }
+      const last = snapshots[snapshots.length - 1];
+      link.hidden = !last;
+      if (!last) return;
+      link.href = `/snapshot/${last.n}`;
+      link.download = `pi_${last.n}.txt`;
+      $('snapshotPalierText').textContent = `Dernier palier (${fmt(last.n)} décimales)`;
+    } catch { link.hidden = true; }
   }
 
-  /* ── Infos fichier ── */
   async function updateStorage() {
     try {
-      const { total_digits_stored, last_modified, source_file, file_size_kb } = await (await fetch('/stats')).json();
-      $('storedCount').textContent = total_digits_stored > 0 ? fmt(total_digits_stored) : '—';
-      $('storedDate').textContent = last_modified ? new Date(last_modified).toLocaleString('fr-FR') : '—';
-      if (source_file) $('storedFile').textContent = source_file;
-      if (file_size_kb) $('storedSize').textContent = file_size_kb > 1024 ? `${(file_size_kb / 1024).toFixed(1)} Mo` : `${Math.round(file_size_kb)} Ko`;
-      $('liveMeta').textContent = last_modified
-        ? `Source : ${source_file || 'pi_complet.txt'} · mis à jour le ${new Date(last_modified).toLocaleString('fr-FR')}`
-        : 'En attente du fichier π…';
+      const { total_digits_stored, last_modified, file_size_kb } = await (await fetch('/stats')).json();
+      const date = last_modified ? new Date(last_modified).toLocaleString('fr-FR') : null;
+      $('latestUpdated').textContent = date || '—';
+      const meta = $('snapshotMeta');
+      meta.hidden = !(total_digits_stored > 0);
+      const size = file_size_kb > 1024 ? `${(file_size_kb / 1024).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} Mo` : `${Math.round(file_size_kb || 0)} Ko`;
+      meta.textContent = `${fmt(total_digits_stored)} décimales · ${size}${date ? ' · mis à jour le ' + date : ''}`;
     } catch {}
   }
 
-  /* ── Connexion SSE ── */
+  /* ── Flux SSE : rattrapage puis direct ── */
   function applyState(st) {
     serverTotalDigits = st.total_decimals || 0;
     if (Array.isArray(st.distribution) && st.distribution.length === 10) serverDistribution = st.distribution;
-    scheduleRenderDist();
-    liveCounterCurrent = serverTotalDigits;
-    liveCounterTarget = serverTotalDigits;
-    updateLiveCounterDOM(serverTotalDigits);
+    renderDist();
+    updateCounter(serverTotalDigits);
   }
 
   function connectFileStream() {
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (es) { try { es.close(); } catch {} }
-    setStatus('live');
-
     fetch('/continuous-state').then((r) => r.json()).then(applyState).catch(() => {});
-
     es = new EventSource('/stream-continuous');
-    es.addEventListener('state', (e) => { applyState(JSON.parse(e.data)); renderDist(); });
+    es.addEventListener('state', (e) => applyState(JSON.parse(e.data)));
     es.addEventListener('digits', (e) => {
       const { block, offset, total } = JSON.parse(e.data);
       appendBlock(block, offset, total);
     });
     es.addEventListener('milestone', (e) => {
       const { total_decimals } = JSON.parse(e.data);
-      serverTotalDigits = total_decimals;
       loadSnapshots();
       toast(`${fmt(total_decimals)} décimales disponibles`, 'ok');
     });
-    es.addEventListener('reload', (e) => {
-      const st = JSON.parse(e.data);
-      applyState(st);
-      toast(`Nouveau fichier détecté (${fmt(st.total_decimals)} décimales) — rechargement…`, 'info');
-      setTimeout(() => window.location.reload(), 1200);
-    });
-    es.addEventListener('reset', () => { toast('Fichier réécrit — resynchronisation…', 'info'); hardReset(); });
-    es.onopen = () => { reconnectDelay = 2000; setStatus('connected'); };
+    // Fichier remplacé ou réécrit : on repart d'un affichage propre
+    const reload = () => setTimeout(() => window.location.reload(), 1200);
+    es.addEventListener('reload', reload);
+    es.addEventListener('reset', reload);
+    es.onopen = () => { reconnectDelay = 2000; updateStorage(); };
     es.onerror = () => {
-      if (es && es.readyState === EventSource.CLOSED) {
-        if (intentionalClose) { intentionalClose = false; return; }
-        setStatus('idle');
-        reconnectDelay = Math.min(reconnectDelay * 1.5, 30000);
-        reconnectTimer = setTimeout(connectFileStream, reconnectDelay);
-      } else {
-        setStatus('live');
-      }
+      if (es.readyState !== EventSource.CLOSED) return; // le navigateur se reconnecte seul
+      reconnectDelay = Math.min(reconnectDelay * 1.5, 30000);
+      setTimeout(connectFileStream, reconnectDelay);
     };
-
-    if (statePoll) clearInterval(statePoll);
-    statePoll = setInterval(() => {
-      fetch('/continuous-state').then((r) => r.json()).then((st) => {
-        serverTotalDigits = st.total_decimals || 0;
-        if (Array.isArray(st.distribution) && st.distribution.length === 10) serverDistribution = st.distribution;
-        renderDist();
-      }).catch(() => {});
-    }, 3000);
-  }
-
-  /* ── Resync ── */
-  async function hardReset() {
-    intentionalClose = true;
-    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-    if (digitRenderTimer) { clearTimeout(digitRenderTimer); digitRenderTimer = null; }
-    if (statePoll) { clearInterval(statePoll); statePoll = null; }
-    if (es) { try { es.close(); } catch {} es = null; }
-    $('piStage').innerHTML = '';
-    count = 0; catchUpRemaining = 0;
-    currentRow = null; currentRowStartRank = 1; rowCellCount = 0;
-    digitQueue = []; latestDigitEl = null;
-    liveCounterCurrent = 0; liveCounterTarget = 0; firstLoadComplete = false;
-    updateLiveCounterDOM(0);
-    setStatus('idle');
-    serverDistribution = new Array(10).fill(0);
-    serverTotalDigits = 0;
-    renderDist();
-    $('rankOut').textContent = 'Entrez un rang pour afficher la décimale correspondante.';
-    $('chainOut').textContent = 'Entrez une suite de 2 à 20 chiffres.';
-    reconnectDelay = 2000;
-    toast('Resynchronisation avec le fichier π…', 'info');
-    try { await fetch('/refresh-file', { method: 'POST' }); } catch {}
-    connectFileStream();
-    updateStorage();
   }
 
   /* ── Recherches ── */
@@ -492,21 +354,6 @@
       }
     } catch (err) {
       if (err.name !== 'AbortError') $('chainOut').textContent = 'Erreur de recherche.';
-    }
-  }
-
-  /* ── Actions ── */
-  async function share() {
-    const url = window.location.origin + '/';
-    const title = 'Pi — les décimales de π en temps réel';
-    const text = `${fmt(serverTotalDigits)} décimales de π calculées et retranscrites en continu.`;
-    try {
-      if (navigator.share) { await navigator.share({ title, text, url }); return; }
-      await navigator.clipboard.writeText(url);
-      toast('Lien copié dans le presse-papiers.', 'ok');
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      toast('Partage impossible sur cet appareil.', 'error');
     }
   }
 
@@ -570,22 +417,19 @@
     setupThemeToggle($('themeToggle'));
     setupInstallButton($('installButton'), () => toast('Application installée.', 'ok'));
     setupServiceWorker();
-    $('btnReset').addEventListener('click', hardReset);
-    $('btnShare').addEventListener('click', share);
     $('rankSearch').addEventListener('input', (e) => searchRank(e.target.value));
     $('chainSearch').addEventListener('input', (e) => searchChain(e.target.value));
     document.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-rank]');
-      if (btn && (btn.classList.contains('bigDigit') || btn.classList.contains('search-pos'))) scrollToRank(parseInt(btn.dataset.rank, 10));
+      const btn = e.target.closest('.bigDigit, .search-pos');
+      if (btn) scrollToRank(parseInt(btn.dataset.rank, 10));
     });
 
-    scheduleRenderDist();
+    renderDist();
     updateStorage();
     loadSnapshots();
-    setStatus('live');
     updateCalculatorStatus();
     connectFileStream();
-    setInterval(() => { updateStorage(); loadSnapshots(); }, 15000);
+    setInterval(() => { updateStorage(); loadSnapshots(); }, 30000);
     setInterval(updateCalculatorStatus, 30000);
   }
 

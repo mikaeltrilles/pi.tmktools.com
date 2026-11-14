@@ -441,22 +441,6 @@ a.badge:hover {
   color: var(--text-dim);
 }
 
-.card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-@media (max-width: 560px) {
-  .card-actions {
-    width: 100%;
-  }
-
-  .card-actions .btn {
-    flex: 1 1 auto;
-  }
-}
-
 /* ── Boutons ── */
 .btn {
   font-family: var(--font-display);
@@ -599,127 +583,207 @@ a.badge:hover {
   margin-top: 0.45rem;
 }
 
-/* ── Compteur en direct ── */
-.counter {
-  margin-bottom: 1.1rem;
-  padding: 1rem 1.1rem;
-  border-radius: var(--radius-sm);
+/* ── Dernières décimales calculées (mêmes composants que phi) ── */
+.latest-head,
+.snapshots-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+
+.snapshots-intro {
+  color: var(--text-dim);
+  font-size: 0.9rem;
+  max-width: 60ch;
+}
+
+.calc-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
   background: var(--bg-cell);
   border: 1px solid var(--border-subtle);
-  display: grid;
+  white-space: nowrap;
+}
+
+.calc-badge-link {
+  color: var(--text-main);
+  text-decoration: none;
+  transition: border-color var(--transition), color var(--transition);
+}
+
+.calc-badge-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.calc-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.calc-badge[data-state='active'] .dot {
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+  animation: breathe 2s infinite;
+}
+
+.calc-badge[data-state='paused'] .dot {
+  background: var(--gold);
+}
+
+.latest-counter {
+  display: flex;
+  flex-direction: column;
   gap: 0.15rem;
+  margin-bottom: 1rem;
 }
 
-.counter-label {
-  font-size: 0.78rem;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.counter-value {
+.latest-total {
   font-family: var(--font-mono);
   font-size: clamp(1.8rem, 5vw, 2.6rem);
   font-weight: 700;
-  color: var(--accent);
   line-height: 1.1;
-  letter-spacing: -0.02em;
+  color: var(--accent);
   text-shadow: 0 0 18px var(--accent-glow);
 }
 
-.counter-words {
+.latest-total-label {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.latest-words {
   font-family: var(--font-display);
-  font-size: 0.95rem;
+  font-size: 1.05rem;
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: var(--text-main);
-  letter-spacing: 0.02em;
   min-height: 1.4em;
 }
 
-.counter-words::first-letter {
-  text-transform: uppercase;
+.latest-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.25rem;
+  font-size: 0.82rem;
+  color: var(--text-dim);
+  margin-bottom: 0.75rem;
 }
 
-/* ── Grille de décimales ── */
-.digits {
+.latest-meta strong {
+  color: var(--text-main);
+  font-weight: 500;
+}
+
+.latest-empty {
+  font-size: 0.85rem;
+  color: var(--text-dim);
+}
+
+.tail {
   font-family: var(--font-mono);
+  font-size: clamp(0.82rem, 1.5vw, 0.98rem);
+  line-height: 1.8;
   background: var(--bg-cell);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 1rem 1.1rem;
-  max-height: 60vh;
-  min-height: 12rem;
-  overflow: auto;
-  overscroll-behavior: contain;
+  padding: 0.9rem 1rem;
+  overflow-wrap: anywhere;
 }
 
-.digits:empty::before {
-  content: 'Connexion au fichier en cours… Les décimales apparaîtront ici en temps réel.';
-  color: var(--text-faint);
-  font-family: var(--font-body);
-  font-size: 0.85rem;
-  display: block;
-  text-align: center;
-  padding-top: 4rem;
+.tail:empty {
+  display: none;
 }
 
-.pi-row {
+.tail-line {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-evenly;
-  margin-bottom: 0.5rem;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.2rem;
 }
 
-.row-label {
-  font-size: 0.62rem;
-  color: var(--text-faint);
-  width: 2.6rem;
+.tail-rank {
+  flex: 0 0 11ch;
   text-align: right;
-  padding-right: 0.5rem;
-  flex-shrink: 0;
+  font-size: 0.7em;
+  color: var(--text-faint);
   user-select: none;
-  position: relative;
-  top: -2px;
+  white-space: nowrap;
 }
 
-.row-label::before {
+.tail-rank::before {
   content: '#';
-  opacity: 0.5;
+  opacity: 0.6;
 }
 
-.pi-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  flex: 1;
+.tail-digits {
+  flex: 1 1 0;
+  min-width: 0;
+  letter-spacing: 0.03em;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.pi-digit {
-  font-size: 1rem;
+.tail-digits .tail-latest {
+  display: inline-block;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-radius: 0.25em;
+  padding: 0 0.2em;
   font-weight: 700;
-  line-height: 1.2;
-  display: block;
-  text-align: center;
-  transition: opacity 0.1s ease, transform 0.15s ease;
-}
-
-.pi-digit.new {
-  animation: popIn 0.22s ease both;
-}
-
-@keyframes popIn {
-  from { opacity: 0.5; transform: translateY(2px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-.pi-digit.latest {
-  z-index: 10;
-  animation: latestPulse 0.55s ease forwards;
+  animation: latestPulse 0.8s ease;
 }
 
 @keyframes latestPulse {
-  0% { transform: scale(1.18); filter: brightness(1.5) saturate(1.3); }
-  100% { transform: scale(1); filter: brightness(1) saturate(1); }
+  0% { transform: scale(1.4); box-shadow: 0 0 0 4px var(--accent-glow); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+}
+
+@media (max-width: 640px) {
+  .tail-line {
+    flex-direction: column;
+    gap: 0.1rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .tail-rank {
+    flex: none;
+    text-align: left;
+  }
+}
+
+.snapshots-meta {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-dim);
+  margin-top: 0.4rem;
+}
+
+.snapshots-actions {
+  margin-top: 0.9rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* « Dernier palier (175 000 000 décimales) » doit pouvoir passer à la ligne dès 320 px */
+.snapshots-actions .btn {
+  max-width: 100%;
+  white-space: normal;
 }
 
 /* Une couleur par chiffre (identité visuelle historique de π) */
@@ -745,47 +809,16 @@ a.badge:hover {
 :root[data-theme='light'] .v8 { color: #a21caf; }
 :root[data-theme='light'] .v9 { color: #b91c1c; }
 
-.pi-rank {
-  font-size: 0.5rem;
-  color: var(--text-faint);
-  line-height: 1;
-  margin-top: 0.15rem;
-  letter-spacing: 0.02em;
-  transition: color 0.2s;
-}
-
-.pi-cell:hover .pi-rank {
-  color: var(--accent);
-}
-
-.pi-cell:hover .pi-digit {
-  transform: scale(1.35);
-  z-index: 5;
-}
-
-.century-rule {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  margin: 0.6rem 0;
-  opacity: 0.8;
-}
-
-.century-rule .line {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.5;
-}
-
-.century-rule .text {
-  font-size: 0.62rem;
-  color: var(--accent);
-  border: 1px solid var(--accent-soft);
-  background: var(--accent-soft);
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-}
+.bg-v0 { background: #60a5fa; }
+.bg-v1 { background: #34d399; }
+.bg-v2 { background: #a78bfa; }
+.bg-v3 { background: #f472b6; }
+.bg-v4 { background: #fb923c; }
+.bg-v5 { background: #facc15; }
+.bg-v6 { background: #4ade80; }
+.bg-v7 { background: #38bdf8; }
+.bg-v8 { background: #e879f9; }
+.bg-v9 { background: #f87171; }
 
 .search-glow {
   animation: searchPulse 1.8s ease infinite;
@@ -862,7 +895,7 @@ a.badge:hover {
 /* Distribution */
 .dist-row {
   display: grid;
-  grid-template-columns: 1.1rem 1fr auto;
+  grid-template-columns: 1.4rem 1fr auto;
   gap: 0.5rem;
   align-items: center;
   margin-bottom: 0.35rem;
@@ -870,79 +903,29 @@ a.badge:hover {
 
 .dist-label {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
   font-weight: 700;
   text-align: center;
 }
 
 .dist-track {
-  height: 5px;
+  height: 6px;
   background: var(--bg-input);
-  border-radius: 999px;
+  border-radius: 3px;
   overflow: hidden;
 }
 
 .dist-fill {
   height: 100%;
-  border-radius: 999px;
-  background: currentColor;
+  border-radius: 3px;
   transition: width 0.3s ease;
 }
 
 .dist-count {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   color: var(--text-dim);
-  min-width: 4ch;
+  min-width: 5ch;
   text-align: right;
-}
-
-/* Snapshots */
-.snapshot-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  max-height: 15rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.snapshot-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.4rem 0.35rem 0.6rem;
-  border-radius: var(--radius-sm);
-  background: var(--bg-panel);
-  border: 1px solid var(--border-subtle);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-}
-
-.snapshot-row .n {
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.snapshot-row .unit {
-  color: var(--text-dim);
-  font-size: 0.68rem;
-  margin-left: auto;
-}
-
-/* Infos fichier */
-.file-info {
-  font-size: 0.85rem;
-  color: var(--text-dim);
-  display: grid;
-  gap: 0.25rem;
-}
-
-.file-info .val {
-  color: var(--text-main);
-  font-weight: 600;
-  font-family: var(--font-mono);
 }
 
 /* ── Pédagogie & à propos ── */
@@ -1054,52 +1037,6 @@ a.badge:hover {
 .update-actions {
   display: flex;
   gap: 0.5rem;
-}
-
-/* ── Dernière décimale (bandeau flottant) ── */
-.last-digit {
-  position: fixed;
-  left: 50%;
-  bottom: 1.25rem;
-  transform: translateX(-50%) translateY(20px);
-  opacity: 0;
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.35s ease;
-  z-index: 998;
-  pointer-events: none;
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-  padding: 0.6rem 1.1rem;
-  background: var(--bg-panel);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  max-width: calc(100% - 2.5rem);
-}
-
-.last-digit.on {
-  transform: translateX(-50%) translateY(0);
-  opacity: 1;
-}
-
-.last-digit-label {
-  font-size: 0.7rem;
-  color: var(--text-dim);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.last-digit-value {
-  font-family: var(--font-mono);
-  font-size: 1.9rem;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.last-digit-rank {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  color: var(--text-dim);
 }
 
 /* ── Page de statut ── */

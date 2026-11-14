@@ -5,6 +5,39 @@ de travail, la plus récente en haut. Le détail technique est dans `git log` et
 
 ---
 
+## 2026-11-14 — Décimales fausses au-delà de 14 182 : moteur corrigé, identité alignée sur phi
+
+### Incident
+- Comparé à un π de référence indépendant (scission binaire classique, validé sur le
+  point de Feynman et le millionième chiffre), `pi_complet.txt` diverge **dès la
+  décimale 14 182** : les ~175 M de décimales publiées au-delà sont fausses.
+- Cause : `add_terms` laissait `M` à M(n+m−1) au lieu de M(n+m) en fin de bloc ; chaque
+  bloc démarrait avec un mauvais terme. L'ancien test ne regardait que 50 décimales
+  d'une copie du moteur.
+- Symptômes annexes : 20 arrêts par systemd-oomd en deux jours (pic mémoire lors du
+  checkpoint écrit en décimal puis relu en entiers Python), 25 min de boucle Python
+  et 11 min de checkpoint par palier de 100 000 décimales.
+
+### Fait
+- `add_terms` par scission binaire : exact quel que soit le découpage, 100 000 décimales
+  en 0,3 s à 20 M (contre 25 min) ; divisions exactes contrôlées (reste nul).
+- Checkpoint v3 en hexadécimal ; v1/v2 refusés ; reconstruction en un seul bloc.
+- `verify_pi` : chaque palier doit prolonger le précédent et contenir les décimales de
+  référence 999 991–1 000 000 ; sinon arrêt sans écrire de checkpoint.
+- Palier porté à 1 000 000 ; `rebuild_checkpoint.py` (format v1 illisible) supprimé.
+- Vrai test : `calculator/tests/test_chud_incremental.py` (moteur réel contre référence).
+- Serveur : diffusion SSE limitée aux 1 000 dernières décimales (un palier d'un million
+  aurait sinon été envoyé chiffre par chiffre à chaque navigateur).
+- Interface alignée sur phi : badge d'état dans la carte, « Dernières décimales
+  calculées » en lignes de 100 groupées par 10, section « Télécharger les décimales »,
+  distribution au format français ; partage, resynchronisation et bulle flottante retirés.
+
+### Reste à faire
+- Redémarrer `pi-calculate.service` pour charger le moteur corrigé, puis supprimer les
+  checkpoints v2 du serveur (`data/pi_checkpoint*.json`) et `data/pi_175000000.txt` (faux).
+
+---
+
 ## 2026-09-16 — Mémoire : plafond collectif, bride de swap, lancement manuel encadré
 
 - Constat : les plafonds par service posés le 12 septembre bornent chaque calculateur pris

@@ -39,7 +39,6 @@ pi.tmktools.com/
 │   ├── pi-calculate.service  → Unité systemd utilisateur (copie de référence)
 │   ├── run_background.sh     → Lancement manuel en tâche de fond (Linux)
 │   ├── watch_and_restart.sh  → Watchdog (relance si le processus meurt)
-│   ├── rebuild_checkpoint.py → Reconstruction d'un checkpoint depuis un nombre de décimales
 │   ├── run_local.ps1 / run_local.bat / stop_local.ps1 → lanceurs Windows
 │   ├── tests/                → tests de l'algorithme (test_chud*.py)
 │   └── (non versionné) pi_complet.txt, pi_checkpoint.json, pi_progress.txt,
@@ -75,7 +74,8 @@ Le serveur choisit **toujours la source la plus fournie** parmi `data/pi_complet
 
 ### Caractéristiques
 
-- **♾️ Calcul non borné** par paliers de 1000 décimales, jusqu'à arrêt manuel.
+- **♾️ Calcul non borné** par paliers d'un million de décimales, jusqu'à arrêt manuel. Chaque palier ajoute un bloc de termes par scission binaire, puis doit prolonger exactement le précédent et retrouver les décimales de référence 999 991 à 1 000 000 avant d'être publié.
+- **💾 Checkpoint v3** : grands entiers en hexadécimal (écriture et relecture linéaires). Les checkpoints v1/v2, produits par l'ancien moteur faux au-delà de 14 182 décimales, sont refusés ; le calculateur reconstruit alors son état depuis zéro en un seul bloc (≈ 3 min et ≈ 2 Go pour 175 M de décimales).
 - **🔄 Reprise automatique** depuis `pi_checkpoint.json` (écriture atomique).
 - **💾 Sauvegardes locales** : les 3 dernières copies de `pi_complet.txt` dans `/home/mitchlab/Documents`.
 - **☁️ Upload automatique** de `pi_complet.txt`, du checkpoint (avec historique des 10 derniers) et d'un heartbeat vers `vote1550@109.234.165.174:/home/vote1550/pi.tmktools.com/data/`.
@@ -101,7 +101,7 @@ tail -f calculator/pi_calculate.log              # progression
 Points importants :
 
 - `loginctl show-user mitchlab -p Linger` doit renvoyer `Linger=yes` (sinon : `loginctl enable-linger mitchlab`).
-- `TimeoutStopSec=2400` : à l'arrêt, le script termine le palier en cours (≈ 40 min à 18,5 M de décimales) avant d'écrire son checkpoint. Un arrêt brutal ne perd que le palier en cours, jamais le checkpoint précédent.
+- `TimeoutStopSec=2400` : à l'arrêt, le script termine le palier en cours (quelques minutes depuis la scission binaire) avant d'écrire son checkpoint. Un arrêt brutal ne perd que le palier en cours, jamais le checkpoint précédent.
 - Après modification de `calculator/pi-calculate.service` : `cp calculator/pi-calculate.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user restart pi-calculate.service`.
 
 ### Lancement manuel

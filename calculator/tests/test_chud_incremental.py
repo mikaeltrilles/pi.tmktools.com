@@ -1,67 +1,89 @@
+"""
+Test du moteur incremental reel de calculate_pi.py.
+
+Verifie que l'ajout des termes par blocs, quel que soit leur decoupage, donne
+exactement les decimales d'un calcul de reference independant (scission binaire
+classique de Chudnovsky), et que la reprise d'un checkpoint v3 est fidele.
+L'ancien test ne regardait que 50 decimales d'une copie du moteur : il n'avait
+pas vu que tout etait faux au-dela du premier bloc.
+
+Lancement : python3 calculator/tests/test_chud_incremental.py
+"""
 import sys
-from math import isqrt
+import tempfile
+from pathlib import Path
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
+sys.argv = [sys.argv[0]]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import calculate_pi as c  # noqa: E402  (se place dans calculator/)
 
-C = 426880
-K1 = 545140134
-K2 = 13591409
-K3 = 640320
-K3_CUBE = K3 ** 3
-DIGITS_PER_TERM = 14.1816474627
-SAFETY_MARGIN = 5
-EXTRA = 10
+_mpz = c._mpz
 
 
-class Engine:
-    def __init__(self, n=0, P=0, M=1, L=K2, digits_done=0):
-        self.n = n
-        self.P = P
-        self.M = M
-        self.L = L
-        self.digits_done = digits_done
+def reference(digits: int) -> str:
+    """π par la scission binaire standard (P, Q, T), sans rien partager avec le moteur."""
+    def bs(a, b):
+        if b - a == 1:
+            p = q = _mpz(1) if a == 0 else None
+            if a:
+                p = _mpz(6 * a - 5) * (2 * a - 1) * (6 * a - 1)
+                q = _mpz(a) ** 3 * 10939058860032000
+            t = p * (13591409 + 545140134 * a)
+            return p, q, -t if a & 1 else t
+        m = (a + b) // 2
+        p1, q1, t1 = bs(a, m)
+        p2, q2, t2 = bs(m, b)
+        return p1 * p2, q1 * q2, q2 * t1 + p1 * t2
 
-    def estimate_digits(self):
-        est = int(self.n * DIGITS_PER_TERM) - SAFETY_MARGIN
-        return max(est, 0)
-
-    def add_terms(self, m):
-        if m <= 0:
-            return
-        D_m = K3_CUBE ** m
-        sign = 1 if self.n % 2 == 0 else -1
-        D_current = D_m
-        S_part = 0
-        M = self.M
-        L = self.L
-        for j in range(m):
-            if j > 0:
-                k = self.n + j
-                M = M * 24 * (6 * k - 5) * (2 * k - 1) * (6 * k - 1) // (k ** 3)
-                L += K1
-                D_current //= K3_CUBE
-            S_part += sign * M * L * D_current
-            sign = -sign
-        self.P = self.P * D_m + S_part
-        self.M = M
-        self.L = L
-        self.n += m
+    _, q, t = bs(0, digits // 14 + 2)
+    one = _mpz(10) ** (digits + 10)
+    s = str(q * 426880 * c._isqrt(10005 * one * one) // t)[:-10]
+    return f"{s[0]}.{s[1:]}"
 
 
-def evaluate(engine, digits):
-    scale = 10 ** (digits + EXTRA)
-    sqrt_10005 = isqrt(10005 * scale * scale)
-    numerator = C * sqrt_10005
-    denom = engine.P if engine.n % 2 == 0 else -engine.P
-    pi_scaled = (numerator * scale * (K3_CUBE ** engine.n)) // denom
-    pi_str = str(pi_scaled)[:-EXTRA]
-    return f"{pi_str[0]}.{pi_str[1:]}"
+def engine_with(blocks):
+    e = c.ChudnovskyEngine.initial()
+    for m in blocks:
+        e.add_terms(m)
+    return e
 
 
-# Test : ajouter les termes par blocs de 100, 200, 300
-e = Engine()
-for block in [100, 200, 300]:
-    e.add_terms(block)
-    reached = e.estimate_digits()
-    print(f"n={e.n}, digits_est={reached}, pi={evaluate(e, max(100, reached))[:52]}")
+REF = reference(150_000)
+assert REF[2:52] == "14159265358979323846264338327950288419716939937510"
+assert REF[2 + 761:2 + 767] == "999999"  # point de Feynman
+
+for blocks in ([600], [100, 200, 300], [7] * 100, [1] * 37 + [663], [3000, 1, 4000, 2999]):
+    e = engine_with(blocks)
+    d = e.estimate_digits()
+    got = c.evaluate_pi(e, d)
+    assert got == REF[:2 + d], f"blocs {blocks[:4]}… : divergence a la decimale " \
+        f"{next(i for i, (x, y) in enumerate(zip(got, REF)) if x != y) - 1}"
+    print(f"OK  blocs {str(blocks[:4])[:-1]}, …] n={e.n:>6}  {d:>7} decimales exactes")
+
+# Reprise : un checkpoint v3 relu doit poursuivre a l'identique.
+e = engine_with([5000])
+with tempfile.TemporaryDirectory() as tmp:
+    path = Path(tmp) / "cp.json"
+    with open(path, "w", encoding="utf-8") as f:
+        c.json.dump(e.to_dict(), f)
+    r = c.ChudnovskyEngine.from_checkpoint(path)
+    assert (r.n, r.P, r.M, r.L) == (e.n, e.P, e.M, e.L)
+    r.add_terms(5000)
+    assert c.evaluate_pi(r, r.estimate_digits()) == REF[:2 + r.estimate_digits()]
+    # Un checkpoint de l'ancien moteur doit etre refuse.
+    path.write_text('{"version": 2, "n": 1, "P": 1, "M": 1, "L": 1, "digits_done": 1}')
+    try:
+        c.ChudnovskyEngine.from_checkpoint(path)
+        raise AssertionError("checkpoint v2 accepte")
+    except ValueError:
+        pass
+print("OK  checkpoint v3 relu et prolonge a l'identique, v2 refuse")
+
+# La verification de palier detecte une valeur qui ne prolonge pas la precedente.
+c.verify_pi(REF[:1000], REF[:500])
+try:
+    c.verify_pi(REF[:999] + "0", REF[:1000])
+    raise AssertionError("palier incoherent accepte")
+except ArithmeticError:
+    pass
+print("OK  verify_pi")

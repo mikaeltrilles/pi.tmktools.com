@@ -97,28 +97,12 @@ except ImportError:
 
 # Taille d'un palier de sauvegarde.
 #
-# 1000 datait de l'epoque ou un palier coutait ~50 minutes de calcul : sauvegarder
-# souvent etait alors la prudence meme. Depuis le passage a GMP, l'evaluation ne
-# prend plus que ~7 secondes, contre ~75 secondes d'ecritures et d'envois par
-# palier (checkpoint de 27 Mo + pi_complet.txt) : on payait donc dix fois plus
-# cher en E/S qu'en calcul.
-#
-# Comme evaluate_pi reevalue π en entier a chaque palier, son cout ne depend pas
-# de la taille du palier : agrandir celui-ci amortit a la fois l'evaluation et
-# les E/S. En sens inverse, add_terms est une boucle Python dont le cout croit
-# plus vite que lineairement. Debits mesures sur l'etat reel (18,7 M decimales,
-# 12/09/2026, machine partagee avec le calculateur en cours) :
-#
-#     palier     add_terms   evaluate     debit
-#      1 000          0,5 s      6,9 s      43 711 /h
-#     10 000         14,8 s      7,0 s     371 770 /h
-#     50 000        102,6 s      7,9 s     969 929 /h
-#    100 000        238,3 s      6,9 s   1 124 158 /h   <- optimum
-#    250 000       1011,1 s      9,2 s     821 678 /h
-#
-# Contrepartie : un arret brutal fait perdre le palier en cours, soit ~4 minutes
-# de calcul au lieu de ~7 secondes. Le checkpoint precedent reste valide.
-CHUNK_SIZE = 100_000
+# Depuis la scission binaire (14/11/2026), ajouter des termes ne coute presque
+# plus rien (100 000 decimales en 0,3 s a 20 M) : un palier est domine par
+# l'evaluation complete de π et par les envois, dont le cout ne depend pas de sa
+# taille. Un palier d'un million amortit ces couts et colle aux snapshots du site
+# (un fichier pi_N.txt par million).
+CHUNK_SIZE = 1_000_000
 BACKUP_DIR = Path("/home/mitchlab/Documents")
 OUTPUT_FILE = Path("pi_complet.txt")
 PREVIEW_FILE = Path("pi_progress.txt")
@@ -161,6 +145,7 @@ K3 = 640320
 # de chiffres) : on le confie au moteur arithmetique des le depart.
 K3_CUBE = _mpz(K3 ** 3)
 DIGITS_PER_TERM = 14.1816474627
+CHECKPOINT_VERSION = 3
 SAFETY_MARGIN = 5
 EXTRA = 10
 HEARTBEAT_INTERVAL_SECONDS = 60
@@ -271,31 +256,28 @@ class ChudnovskyEngine:
             content = f.read().strip()
         if not content:
             raise ValueError(f"Checkpoint vide : {path}")
-        # parse_int confie la conversion des entiers au moteur arithmetique.
-        # C'est decisif ici : le checkpoint contient des nombres de 22 millions de
-        # chiffres, et la conversion texte -> entier natif de Python est
-        # quadratique (192 s extrapolees, contre 1 s avec GMP).
-        data = json.loads(content, parse_int=_mpz)
+        data = json.loads(content)
+        # Les versions 1 et 2 ont ete produites par l'ancien add_terms, faux au-dela
+        # du premier bloc : les reprendre prolongerait des decimales fausses.
+        if data.get("version") != CHECKPOINT_VERSION:
+            raise ValueError(f"checkpoint version {data.get('version')} refuse (attendu {CHECKPOINT_VERSION})")
         return cls(
             n=int(data["n"]),
-            P=data["P"],
-            M=data["M"],
-            L=data["L"],
+            P=_mpz(data["P"], 16),
+            M=_mpz(data["M"], 16),
+            L=_mpz(data["L"], 16),
             digits_done=int(data["digits_done"]),
         )
 
     def to_dict(self):
-        # json ne sait pas serialiser un entier GMP : on repasse en entier natif.
-        # La conversion elle-meme est immediate (meme representation binaire) ;
-        # c'est l'ecriture decimale faite ensuite par json qui coute, comme avant.
-        # Le format du fichier est inchange : les checkpoints restent lisibles
-        # par l'ancienne version du calculateur.
+        # Grands entiers en hexadecimal : conversion lineaire, la ou l'ecriture
+        # decimale de P (200 M de chiffres) prenait ~10 minutes et des Go de memoire.
         return {
-            "version": 2,
+            "version": CHECKPOINT_VERSION,
             "n": int(self.n),
-            "P": int(self.P),
-            "M": int(self.M),
-            "L": int(self.L),
+            "P": format(int(self.P), "x"),
+            "M": format(int(self.M), "x"),
+            "L": format(int(self.L), "x"),
             "digits_done": int(self.digits_done),
             "algorithm": ALGORITHM,
             "updated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -309,13 +291,34 @@ class ChudnovskyEngine:
             os.fsync(f.fileno())
         tmp_path.replace(path)
         # Upload du checkpoint vers le serveur de production
-        upload_remote_checkpoint(path)
+        upload_remote_checkpoint(path, self.digits_done)
 
     def estimate_digits(self) -> int:
         est = int(self.n * DIGITS_PER_TERM) - SAFETY_MARGIN
         return max(est, 0)
 
-    def add_terms(self, m: int, progress_callback=None):
+    def _split(self, j1: int, j2: int):
+        """
+        Scission binaire du bloc [j1, j2) des termes k = n + j.
+        Retourne (p, q, t) avec, pour a(k) = 24(6k-5)(2k-1)(6k-1) et b(k) = k^3 :
+            p = prod -a(n+j),  q = prod b(n+j)   (facteur 1 pour j = 0)
+            t = sum_j L_{n+j} * p(j1, j+1) * q(j+1, j2) * K3_CUBE^(j2-1-j)
+        Les tailles restent proportionnelles au bloc, jamais a l'etat accumule.
+        """
+        if j2 - j1 == 1:
+            if j1 == 0:
+                p = q = _mpz(1)
+            else:
+                k = self.n + j1
+                p = _mpz(-24 * (6 * k - 5) * (2 * k - 1) * (6 * k - 1))
+                q = _mpz(k) ** 3
+            return p, q, p * (self.L + j1 * K1)
+        mid = (j1 + j2) // 2
+        p1, q1, t1 = self._split(j1, mid)
+        p2, q2, t2 = self._split(mid, j2)
+        return p1 * p2, q1 * q2, t1 * q2 * K3_CUBE ** (j2 - mid) + p1 * t2
+
+    def add_terms(self, m: int):
         """
         Ajoute m termes a la somme partielle, de k=n a k=n+m-1.
         Met a jour self.n, self.P, self.M, self.L.
@@ -326,39 +329,28 @@ class ChudnovskyEngine:
 
         Recurrence :
             P_{n+m} = (-K3_CUBE)^m * P_n + (-1)^m * S_part
-        ou S_part = sum_{j=0}^{m-1} (-1)^j * M_{n+j} * L_{n+j} * K3_CUBE^{m-j}.
+        ou S_part = sum_{j=0}^{m-1} (-1)^j * M_{n+j} * L_{n+j} * K3_CUBE^{m-j}
+                  = M_n * K3_CUBE * t / q   (scission binaire du bloc).
+
+        Avant le 14/11/2026, une boucle terme a terme laissait M a M_{n+m-1}
+        au lieu de M_{n+m} : toute decimale au-dela du premier bloc etait fausse.
         """
         if m <= 0:
             return
-
-        # Signe alterne a l'interieur du bloc de m termes
-        sign = 1
-
-        # D_current = K3_CUBE^{m-j} au fil des iterations
-        D_current = K3_CUBE ** m   # entier du moteur : K3_CUBE l'est deja
-
-        S_part = 0
-        M = self.M
-        L = self.L
-
-        for j in range(m):
-            if j > 0:
-                k = self.n + j
-                M = M * 24 * (6 * k - 5) * (2 * k - 1) * (6 * k - 1) // _mpz(k ** 3)
-                L += K1
-                D_current //= K3_CUBE
-
-            S_part += sign * M * L * D_current
-            sign = -sign
-
-            if progress_callback and j % 50 == 0:
-                progress_callback(self.estimate_digits())
-
-        # Mise a jour de l'etat
-        self.P = self.P * ((-K3_CUBE) ** m) + ((-1) ** m) * S_part
-        self.M = M
-        self.L = L
-        self.n += m
+        n = self.n
+        p, q, t = self._split(0, m)
+        s_part, r1 = divmod(self.M * K3_CUBE * t, q)
+        # M_{n+m} = M_n * prod_{i=1..m} a(n+i)/b(n+i) ; abs(p) couvre deja i = 1..m-1
+        k = n + m
+        new_m, r2 = divmod(self.M * abs(p) * (24 * (6 * k - 5) * (2 * k - 1) * (6 * k - 1)),
+                           q * _mpz(k) ** 3)
+        # Divisions exactes par construction : un reste trahit un etat corrompu.
+        if r1 or r2:
+            raise ArithmeticError(f"Division inexacte dans add_terms (n={n}, m={m}) : etat incoherent")
+        self.P = self.P * (-K3_CUBE) ** m + (-1) ** m * s_part
+        self.M = new_m
+        self.L = self.L + m * K1
+        self.n = k
 
 
 def evaluate_pi(engine: ChudnovskyEngine, digits: int) -> str:
@@ -549,20 +541,13 @@ def deploy_to_production(src: Path) -> bool:
     return verify_remote_upload(expected_size)
 
 
-def upload_remote_checkpoint(src: Path) -> bool:
+def upload_remote_checkpoint(src: Path, digits_done: int) -> bool:
     """
     Upload le checkpoint vers le serveur de production.
     Cree aussi une copie historisee (pi_checkpoint_YYYYMMDD_HHMMSS_digits.json)
     et conserve seulement les REMOTE_CHECKPOINT_HISTORY derniers historiques.
     """
     try:
-        digits_done = 0
-        try:
-            data = json.loads(src.read_text(encoding="utf-8"))
-            digits_done = int(data.get("digits_done", 0))
-        except Exception:
-            pass
-
         # Upload du checkpoint principal
         result = subprocess.run(
             ["scp", *SSH_OPTIONS, "-q", str(src), REMOTE_CHECKPOINT_SCP_TARGET],
@@ -811,74 +796,25 @@ def find_best_snapshot() -> tuple[Optional[Path], int]:
 
 def restore_checkpoint_from_snapshot(digits: int) -> ChudnovskyEngine:
     """
-    Reconstruit un checkpoint valide au format v2 a partir du nombre de
-    decimales d'un snapshot. Recalcule les termes Chudnovsky necessaires.
-
-    La reconstruction est faite par blocs et un checkpoint intermediaire est
-    sauvegarde tous les 5000 termes. Si le processus est interrompu, le
-    prochain demarrage reprendra depuis le dernier checkpoint intermediaire.
-    Un fichier .reconstructing est cree pour informer le watchdog que le
-    processus est en pleine reconstruction et ne doit pas etre tue.
+    Reconstruit l'etat du moteur a partir du nombre de decimales d'un snapshot.
+    Seul l'en-tete du snapshot sert : les termes sont recalcules depuis zero en
+    un seul bloc (scission binaire : ~3 minutes et ~2 Go pour 175 M de decimales),
+    ce qui ne reprend jamais une valeur fausse.
+    Le fichier .reconstructing previent watch_and_restart.sh de ne pas tuer le processus.
     """
     target_n = int(digits / DIGITS_PER_TERM) + 10
-    RECONSTRUCTING_FILE = CHECKPOINT_FILE.with_suffix(".reconstructing")
-    INTERMEDIATE_PREFIX = CHECKPOINT_FILE.with_suffix(".reconstruct_")
-
-    # Signaler au watchdog qu'une longue reconstruction est en cours
-    RECONSTRUCTING_FILE.write_text(str(target_n), encoding="utf-8")
-
+    reconstructing = CHECKPOINT_FILE.with_suffix(".reconstructing")
+    reconstructing.write_text(str(target_n), encoding="utf-8")
     try:
-        # Chercher un checkpoint intermediaire existant pour reprendre
-        engine: Optional[ChudnovskyEngine] = None
-        best_intermediate_n = -1
-        for intermediate in Path(".").glob("pi_checkpoint.reconstruct_*.json"):
-            try:
-                candidate = ChudnovskyEngine.from_checkpoint(intermediate)
-                if candidate.n <= target_n and candidate.n > best_intermediate_n:
-                    engine = candidate
-                    best_intermediate_n = candidate.n
-            except Exception:
-                continue
-
-        if engine is not None:
-            log_message(f"🔨 Reprise de la reconstruction depuis n={engine.n:,} / {target_n:,}")
-        else:
-            log_message(f"🔨 Reconstruction du checkpoint jusqu'a n={target_n:,} (snapshot {digits:,} decimales)...")
-            engine = ChudnovskyEngine.initial()
-
-        # Ajout par blocs de 1000 avec logging et checkpoints intermediaires
-        block = 1000
-        intermediate_block = 5000
-        next_intermediate = ((engine.n // intermediate_block) + 1) * intermediate_block
-
-        while engine.n < target_n:
-            remaining = target_n - engine.n
-            m = min(block, remaining)
-            engine.add_terms(m)
-            log_message(f"🔨   Checkpoint reconstruction : n={engine.n:,} / {target_n:,}")
-
-            # Sauvegarde d'un checkpoint intermediaire tous les 5000 termes
-            if engine.n >= next_intermediate:
-                intermediate_path = CHECKPOINT_FILE.with_suffix(f".reconstruct_{engine.n:08d}.json")
-                engine.save_checkpoint(intermediate_path)
-                log_message(f"💾 Checkpoint intermediaire sauvegarde : {intermediate_path.name}")
-                next_intermediate += intermediate_block
-
+        log_message(f"🔨 Reconstruction du moteur jusqu'a n={target_n:,} (snapshot {digits:,} decimales)...")
+        engine = ChudnovskyEngine.initial()
+        engine.add_terms(target_n)
         engine.digits_done = digits
         engine.save_checkpoint(CHECKPOINT_FILE)
         log_message(f"✅ Checkpoint reconstruit : n={engine.n:,}, {engine.digits_done:,} decimales")
         return engine
     finally:
-        # Nettoyer le fichier .reconstructing et les checkpoints intermediaires
-        try:
-            RECONSTRUCTING_FILE.unlink(missing_ok=True)
-        except Exception:
-            pass
-        for intermediate in Path(".").glob("pi_checkpoint.reconstruct_*.json"):
-            try:
-                intermediate.unlink()
-            except Exception:
-                pass
+        reconstructing.unlink(missing_ok=True)
 
 
 def list_remote_checkpoints() -> list[tuple[int, str]]:
@@ -1116,22 +1052,8 @@ def compute_palier(engine: ChudnovskyEngine, target_digits: int,
     if m <= 0:
         return engine.estimate_digits()
 
-    last_logged_est = -1
-
-    def progress_callback(est):
-        nonlocal last_logged_est
-        if not interrupted_ref[0]:
-            # Affichage ecran (une seule ligne, pas dans le fichier log)
-            printer.update(f"🚀 {min(est, target_digits):>8} decimales atteintes (n={engine.n})")
-            # Log fichier : uniquement quand l'estimation change de millier
-            rounded = (min(est, target_digits) // 1000) * 1000
-            if rounded != last_logged_est and rounded > 0:
-                last_logged_est = rounded
-                log_message(f"🚀 {min(est, target_digits):>8} decimales atteintes (n={engine.n})")
-
     log_message(f"🔢 Ajout de {m} termes Chudnovsky...")
-    engine.add_terms(m, progress_callback=progress_callback)
-    printer.clear()
+    engine.add_terms(m)
 
     reached = engine.estimate_digits()
     if reached < target_digits and not interrupted_ref[0]:
@@ -1139,10 +1061,31 @@ def compute_palier(engine: ChudnovskyEngine, target_digits: int,
     return max(reached, engine.digits_done)
 
 
+# Decimales 999 991 a 1 000 000 de π : valeur publiee de reference, independante du calcul.
+PI_REF_POSITION = 999_991
+PI_REF_DIGITS = "5779458151"
+
+
+def verify_pi(pi_str: str, previous: Optional[str]):
+    """
+    Refuse de publier une valeur suspecte : elle doit contenir la valeur de
+    reference connue et prolonger exactement le palier precedent du meme processus
+    (des decimales tronquees exactes ne changent jamais d'un palier a l'autre).
+    """
+    decimals = pi_str[2:]
+    if len(decimals) >= PI_REF_POSITION + 9:
+        found = decimals[PI_REF_POSITION - 1:PI_REF_POSITION + 9]
+        if found != PI_REF_DIGITS:
+            raise ArithmeticError(f"Decimales {PI_REF_POSITION:,}+ : {found} au lieu de {PI_REF_DIGITS}")
+    if previous is not None and not pi_str.startswith(previous):
+        raise ArithmeticError("Le nouveau palier ne prolonge pas exactement le precedent")
+
+
 def main_loop(engine: ChudnovskyEngine, chunk_size: int,
               printer: ProgressPrinter, interrupted_ref: list,
               single_run_digits: Optional[int] = None):
     palier = 0
+    previous: Optional[str] = None
     while not interrupted_ref[0]:
         palier += 1
         if single_run_digits is not None:
@@ -1158,6 +1101,8 @@ def main_loop(engine: ChudnovskyEngine, chunk_size: int,
         log_message(f"🧮 Evaluation de π a {reached} decimales...")
         update_heartbeat("evaluation de pi", engine)
         pi_str = evaluate_pi(engine, reached)
+        verify_pi(pi_str, previous)
+        previous = pi_str
         actual_digits = len(pi_str) - 2
         engine.digits_done = actual_digits
 
@@ -1359,6 +1304,9 @@ def main():
             main_loop(engine, chunk_size, printer, interrupted_ref, single_run_digits=args.digits)
         except Exception as e:
             log_message(f"❌ [ERREUR FATALE] {e}")
+            if isinstance(e, ArithmeticError):
+                # Etat suspect : ne surtout pas l'ecrire par-dessus le dernier checkpoint sain.
+                raise
             try:
                 engine.save_checkpoint(CHECKPOINT_FILE)
                 log_message("🆘 Checkpoint d'urgence sauvegarde")

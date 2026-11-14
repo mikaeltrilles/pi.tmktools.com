@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Pi — Les décimales de π calculées et retranscrites en temps réel</title>
-  <meta name="description" content="Suivez en direct le calcul des décimales de π : plus de 18 millions de décimales exactes calculées en continu par l’algorithme de Chudnovsky, avec recherche par rang, recherche de suites de chiffres, distribution et snapshots téléchargeables.">
+  <meta name="description" content="Suivez en direct le calcul des décimales de π : des centaines de millions de décimales exactes calculées en continu par l’algorithme de Chudnovsky, avec recherche par rang, recherche de suites de chiffres, distribution et snapshots téléchargeables.">
   <meta name="keywords" content="pi, π, décimales de pi, calcul de pi, Chudnovsky, 3.14159, nombre pi, décimales en temps réel">
   <meta name="author" content="pi.tmktools.com">
   <meta name="robots" content="index, follow">
@@ -55,7 +55,7 @@
         "@type": "WebApplication",
         "name": "Pi — Décimales de π en temps réel",
         "url": "https://pi.tmktools.com/",
-        "description": "Retranscription en direct des décimales de π calculées en continu par l’algorithme de Chudnovsky en arithmétique entière (BigInt).",
+        "description": "Retranscription en direct des décimales de π calculées en continu par l’algorithme de Chudnovsky en arithmétique entière de précision arbitraire.",
         "applicationCategory": "EducationalApplication",
         "operatingSystem": "Any",
         "inLanguage": "fr",
@@ -73,7 +73,7 @@
           {
             "@type": "Question",
             "name": "Comment les décimales de π sont-elles calculées ?",
-            "acceptedAnswer": { "@type": "Answer", "text": "Un programme externe applique l’algorithme de Chudnovsky en arithmétique entière de précision arbitraire (BigInt), par paliers de 1000 décimales, avec sauvegarde de l’état et transmission du fichier résultat à ce site après chaque palier." }
+            "acceptedAnswer": { "@type": "Answer", "text": "Un programme externe applique l’algorithme de Chudnovsky en arithmétique entière de précision arbitraire (GMP), par paliers d’un million de décimales : chaque palier ajoute un bloc de termes par scission binaire, est vérifié contre le précédent et contre des décimales de référence, puis transmis à ce site." }
           },
           {
             "@type": "Question",
@@ -87,7 +87,7 @@
   </script>
 </head>
 <body>
-  <a class="skip-link" href="#live">Aller aux décimales</a>
+  <a class="skip-link" href="#main">Aller au contenu</a>
 
   <div class="app">
     <!-- ═══════════ En-tête ═══════════ -->
@@ -101,14 +101,10 @@
         </svg>
         <div>
           <h1 class="brand-title">Nombre <span class="brand-accent">Pi</span></h1>
-          <p class="brand-tagline">Décimales de π calculées et retranscrites en continu</p>
+          <p class="brand-tagline">Calcul des décimales de π en précision arbitraire</p>
         </div>
       </div>
       <div class="header-actions">
-        <a class="badge" id="calcBadge" href="/api/health" title="État du calculateur — voir le détail">
-          <span class="dot"></span><span id="calcStatusText">Calcul : —</span>
-        </a>
-        <span class="badge" id="statusBadge" role="status"><span class="dot"></span><span id="statusText">Hors ligne</span></span>
         <button id="installButton" type="button" class="btn btn-ghost" hidden>
           <span aria-hidden="true">⤓</span> Installer l’application
         </button>
@@ -127,8 +123,8 @@
           <h2 id="heroTitle" class="hero-title">Le nombre π, décimale après décimale</h2>
           <p class="hero-lead">
             π (pi) est le rapport entre la circonférence d’un cercle et son diamètre, une constante irrationnelle
-            dont la valeur commence par <span class="mono">3,14159265358979…</span>. Un calculateur dédié en produit
-            de nouvelles décimales en continu, par paliers de mille ; cette page les retranscrit en direct.
+            dont la valeur commence par <span class="mono">3,14159265358979…</span>. Un calculateur en calcule les
+            décimales exactes en continu, des centaines de millions déjà, et les publie ici palier après palier.
           </p>
           <p class="formula" aria-label="Formule de Chudnovsky : un sur pi égale douze fois la somme des termes de la série de Chudnovsky">
             <span class="formula-body">
@@ -143,33 +139,33 @@
         </div>
       </section>
 
-      <!-- ═══════════ Retranscription en direct ═══════════ -->
-      <section id="live" class="card live" aria-labelledby="liveTitle">
-        <div class="card-head">
+      <!-- ═══════════ Dernières décimales calculées ═══════════ -->
+      <section id="latestSection" class="card latest" aria-labelledby="latestTitle">
+        <div class="latest-head">
           <div>
-            <h2 id="liveTitle" class="card-title">Retranscription en direct</h2>
-            <p id="liveMeta" class="card-meta">Connexion au fichier π…</p>
+            <h2 id="latestTitle" class="card-title">Dernières décimales calculées</h2>
+            <p class="snapshots-intro">
+              Un calculateur tourne en permanence : chaque palier repart du précédent, est vérifié,
+              puis publié. Voici la fin de la valeur la plus avancée, retranscrite en direct.
+            </p>
           </div>
-          <div class="card-actions" role="group" aria-label="Actions">
-            <button id="btnReset" type="button" class="btn btn-ghost">
-              <span aria-hidden="true">↻</span> Resynchroniser
-            </button>
-            <a id="btnDownload" class="btn btn-secondary" href="/complet" download="pi_complet.txt">
-              <span aria-hidden="true">⬇</span> Télécharger
-            </a>
-            <button id="btnShare" type="button" class="btn btn-secondary">
-              <span aria-hidden="true">↗</span> Partager
-            </button>
-          </div>
+          <a id="calcStatus" class="calc-badge calc-badge-link" data-state="unknown" href="/status" title="Voir l’état détaillé du service">
+            <span class="dot" aria-hidden="true"></span><span id="calcStatusText">Calculateur : aucun signal</span>
+          </a>
         </div>
 
-        <div class="counter" aria-live="polite">
-          <span class="counter-label">Décimales retranscrites</span>
-          <span id="liveCounter" class="counter-value">0</span>
-          <span id="liveCounterWords" class="counter-words"></span>
+        <div class="latest-counter" aria-live="polite">
+          <span id="latestTotal" class="latest-total">—</span>
+          <span class="latest-total-label">Décimales calculées</span>
+          <span id="latestTotalWords" class="latest-words"></span>
         </div>
+        <div class="latest-meta">
+          <span>Dernière mise à jour : <strong id="latestUpdated">—</strong></span>
+        </div>
+        <p id="latestRange" class="latest-meta"></p>
 
-        <div id="piStage" class="digits" tabindex="0" aria-label="Décimales de π" aria-live="off"></div>
+        <p id="latestEmpty" class="latest-empty">Aucune décimale publiée pour le moment (ou vous êtes hors ligne).</p>
+        <div id="latestDigits" class="tail" tabindex="0" aria-label="Dernières décimales calculées de π"></div>
       </section>
 
       <!-- ═══════════ Exploration ═══════════ -->
@@ -192,20 +188,30 @@
             <h3>Distribution des chiffres 0 à 9</h3>
             <div id="distBox"><p class="tool-out">Chargement des statistiques…</p></div>
           </div>
-          <div class="tool">
-            <h3>Dernier palier</h3>
-            <p class="field-help">Un seul fichier figé est conservé : celui du dernier million de décimales atteint. Il est remplacé à chaque nouveau palier.</p>
-            <div id="snapshotList" class="snapshot-list" aria-label="Snapshot du dernier palier"></div>
+        </div>
+      </section>
+
+      <!-- ═══════════ Téléchargement ═══════════ -->
+      <section id="snapshotsSection" class="card snapshots" aria-labelledby="snapshotsTitle">
+        <div class="snapshots-head">
+          <div>
+            <h2 id="snapshotsTitle" class="card-title">Télécharger les décimales</h2>
+            <p class="snapshots-intro">
+              Le fichier global contient toutes les décimales publiées, précédées d’un court en-tête.
+              Il est mis à jour à chaque palier. Le dernier palier est un fichier figé au million
+              de décimales près, remplacé à chaque nouveau million.
+            </p>
+            <p id="snapshotMeta" class="snapshots-meta" hidden></p>
           </div>
-          <div class="tool">
-            <h3>Fichier global</h3>
-            <div class="file-info">
-              <span><span id="storedCount" class="val">—</span> décimales</span>
-              <span>Fichier : <span id="storedFile" class="val">pi_complet.txt</span> (<span id="storedSize" class="val">—</span>)</span>
-              <span>Mis à jour le <span id="storedDate" class="val">—</span></span>
-              <span>Algorithme : Chudnovsky (BigInt)</span>
-            </div>
-          </div>
+        </div>
+
+        <div class="snapshots-actions">
+          <a id="snapshotComplet" class="btn btn-primary" href="/complet" download="pi_complet.txt">
+            <span aria-hidden="true">⬇</span> Fichier global
+          </a>
+          <a id="snapshotPalier" class="btn btn-secondary" href="#" hidden>
+            <span aria-hidden="true">⬇</span> <span id="snapshotPalierText">Dernier palier</span>
+          </a>
         </div>
       </section>
 
@@ -238,21 +244,22 @@
           <article class="knowledge-item">
             <h3>Calcul incrémental</h3>
             <p>
-              La somme partielle est conservée sous la forme <span class="mono">S = P / (−640320³)ⁿ</span>,
-              ce qui permet d’ajouter des termes par blocs sans recalculer la série depuis le début.
+              La somme partielle est conservée sous la forme <span class="mono">S = P / (−640320³)ⁿ</span>.
+              Chaque palier y ajoute un bloc de termes regroupés par scission binaire, sans recalculer
+              la série depuis le début.
             </p>
           </article>
           <article class="knowledge-item">
             <h3>Précision garantie</h3>
             <p>
-              Tout est calculé en arithmétique entière (BigInt) avec des chiffres de garde, jamais en
-              nombres flottants. Un fichier moins avancé ne remplace jamais un fichier plus avancé.
+              Tout est calculé en arithmétique entière (GMP) avec des chiffres de garde, jamais en
+              nombres flottants. Les décimales sont tronquées, pas arrondies : la dernière affichée est exacte.
             </p>
           </article>
           <article class="knowledge-item">
             <h3>Reprise et sauvegarde</h3>
             <p>
-              Après chaque palier de 1000 décimales, l’état du calcul est sauvegardé et le fichier
+              Après chaque palier d’un million de décimales, l’état du calcul est sauvegardé et le fichier
               complet est transmis au site. Le calcul reprend exactement où il s’était arrêté.
             </p>
           </article>
@@ -263,17 +270,18 @@
       <section class="card about" aria-labelledby="aboutTitle">
         <h2 id="aboutTitle" class="card-title">À propos de l’application</h2>
         <ul class="about-list">
-          <li><strong>Calcul externe.</strong> Les décimales sont produites par un programme Python dédié, supervisé en permanence, puis transmises au serveur après chaque palier.</li>
-          <li><strong>Retranscription en direct.</strong> Le serveur lit le fichier π et diffuse les nouvelles décimales aux navigateurs connectés (Server-Sent Events).</li>
-          <li><strong>Dernier palier.</strong> Le dernier million de décimales atteint est figé dans un fichier téléchargeable, remplacé à chaque nouveau palier.</li>
-          <li><strong>Vie privée.</strong> Aucun traceur, aucun cookie, aucune donnée collectée. Le thème choisi reste dans votre navigateur.</li>
+          <li><strong>Calcul continu.</strong> Un calculateur autonome calcule les décimales palier après palier et transmet le fichier complet au site après chacun d’eux.</li>
+          <li><strong>Vérification.</strong> Chaque palier doit prolonger exactement le précédent et retrouver des décimales de référence connues avant d’être publié.</li>
+          <li><strong>Retranscription en direct.</strong> Le serveur diffuse la fin de chaque nouveau palier aux navigateurs connectés (Server-Sent Events).</li>
+          <li><strong>Installable.</strong> L’application peut être installée comme une application native ; l’interface reste disponible hors ligne, les données se mettent à jour à la reconnexion.</li>
+          <li><strong>Vie privée.</strong> Aucun traceur, aucun cookie, aucune donnée collectée.</li>
         </ul>
       </section>
     </main>
 
     <footer class="footer">
       <p>
-        Pi — décimales de π en temps réel · Algorithme de Chudnovsky (BigInt) ·
+        Pi — décimales de π en temps réel · Algorithme de Chudnovsky ·
         <a href="/status">État du service</a> ·
         <a href="https://phi.tmktools.com" rel="noopener">Le nombre d’or φ</a> ·
         <a href="https://fibo.tmktools.com" rel="noopener">La suite de Fibonacci</a>
@@ -283,13 +291,6 @@
 
   <!-- Notifications -->
   <div id="toastBox" class="toast-box" role="status" aria-live="polite"></div>
-
-  <!-- Dernière décimale reçue -->
-  <div id="lastDigit" class="last-digit" aria-hidden="true">
-    <span class="last-digit-label">Dernière décimale</span>
-    <span id="lastDigitValue" class="last-digit-value">–</span>
-    <span id="lastDigitRank" class="last-digit-rank">Rang #–</span>
-  </div>
 
   <!-- Bandeau de mise à jour de l'application -->
   <div id="updateBanner" class="update-banner" role="dialog" aria-labelledby="updateTitle" hidden>
