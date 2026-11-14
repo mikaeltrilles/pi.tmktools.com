@@ -253,14 +253,15 @@ class ChudnovskyEngine:
     @classmethod
     def from_checkpoint(cls, path: Path):
         with open(path, "r", encoding="utf-8") as f:
-            content = f.read().strip()
-        if not content:
-            raise ValueError(f"Checkpoint vide : {path}")
+            # Les versions 1 et 2 ont ete produites par l'ancien add_terms, faux au-dela
+            # du premier bloc : les reprendre prolongerait des decimales fausses. On les
+            # refuse sur l'en-tete, avant que json ne convertisse leurs entiers decimaux
+            # geants (des minutes et plusieurs Go pour un fichier qu'on jette).
+            head = f.read(200)
+            if f'"version": {CHECKPOINT_VERSION},' not in head:
+                raise ValueError(f"checkpoint refuse : version {CHECKPOINT_VERSION} attendue ({head[:40]!r}…)")
+            content = (head + f.read()).strip()
         data = json.loads(content)
-        # Les versions 1 et 2 ont ete produites par l'ancien add_terms, faux au-dela
-        # du premier bloc : les reprendre prolongerait des decimales fausses.
-        if data.get("version") != CHECKPOINT_VERSION:
-            raise ValueError(f"checkpoint version {data.get('version')} refuse (attendu {CHECKPOINT_VERSION})")
         return cls(
             n=int(data["n"]),
             P=_mpz(data["P"], 16),
