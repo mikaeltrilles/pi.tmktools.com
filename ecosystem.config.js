@@ -9,7 +9,10 @@ module.exports = {
       exec_mode: 'fork',
       autorestart: true,
       restart_delay: 3000,
-      max_memory_restart: '1G',
+      // Le serveur garde toutes les décimales en mémoire (≈ 1 octet par chiffre) et en
+      // relit une copie à chaque palier : à 175 M de décimales, 1G provoquait une boucle
+      // de redémarrages (763). 3G laisse de la marge au-delà de 500 M de décimales.
+      max_memory_restart: '3G',
       kill_timeout: 10000,
       env: {
         NODE_ENV: 'production',

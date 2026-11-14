@@ -249,25 +249,27 @@ function resolveCompletFile() {
   return best;
 }
 
-function extractPiDigits(content) {
-  // Concatène toutes les lignes non-commentaires, nettoie et extrait 3.xxxxx
-  const raw = content
-    .split('\n')
-    .filter(l => !l.trim().startsWith('#'))
-    .join('')
-    .replace(/\s+/g, '')
-    .replace(/,/g, '');
-
-  // Cherche un motif de décimales de Pi : optionnellement précédé de -, puis 3. ou . suivi de chiffres
-  const match = raw.match(/-?\d*\.\d+/);
-  if (!match) return { digits: '3.', total: 0 };
-
-  let digits = match[0].replace(/^-/, '');
-  if (digits.startsWith('.')) digits = '3' + digits; // .14159 → 3.14159
-  if (!digits.startsWith('3.')) return { digits: '3.', total: 0 };
-
-  const total = Math.max(0, digits.length - 2);
-  return { digits, total };
+// Le fichier fait des centaines de Mo : on le parcourt en octets. Décodé en utf8,
+// le ♥ de l'en-tête imposait une chaîne UTF-16 (2 octets par chiffre) que
+// split/join/replace recopiaient plusieurs fois : 1,4 Go pour 175 M de décimales,
+// au-delà du plafond PM2, d'où une boucle de redémarrages.
+function extractPiDigits(buf) {
+  let pos = 0;
+  // En-tête : lignes commençant par '#'
+  while (pos < buf.length && buf[pos] === 0x23) {
+    const nl = buf.indexOf(10, pos);
+    if (nl < 0) return { digits: '3.', total: 0 };
+    pos = nl + 1;
+  }
+  while (pos < buf.length && buf[pos] <= 0x20) pos++;
+  if (buf[pos] === 0x2d) pos++;                               // '-' toléré
+  const prefix = buf[pos] === 0x2e ? '3' : '';                // '.14159' → '3.14159'
+  if (!prefix && !(buf[pos] === 0x33 && buf[pos + 1] === 0x2e)) return { digits: '3.', total: 0 };
+  let end = pos + (prefix ? 1 : 2);
+  while (end < buf.length && buf[end] >= 0x30 && buf[end] <= 0x39) end++;
+  // latin1 produit une chaîne d'un octet par chiffre, sans copie intermédiaire
+  const digits = prefix + buf.toString('latin1', pos, end);
+  return { digits, total: digits.length - 2 };
 }
 
 function extractHeaderTotal(content) {
@@ -281,10 +283,9 @@ function extractHeaderTotal(content) {
 
 function computeDistribution(digits) {
   const dist = new Array(10).fill(0);
-  const decimals = digits.slice(2);
-  for (const ch of decimals) {
-    const d = parseInt(ch, 10);
-    if (!isNaN(d)) dist[d]++;
+  for (let i = 2; i < digits.length; i++) {
+    const d = digits.charCodeAt(i) - 48;
+    if (d >= 0 && d <= 9) dist[d]++;
   }
   return dist;
 }
@@ -316,7 +317,9 @@ async function readPiHeader(filePath) {
       const content = buffer.toString('utf8', 0, bytesRead);
       const total = extractHeaderTotal(content);
       const st = await fd.stat();
-      return { total, lastModified: st.mtime.toISOString(), size: st.size };
+      const m = content.match(/^#\s*Derni[eè]re mise [aà] jour\s*:\s*(.+)$/im);
+      const updatedAt = m && !isNaN(Date.parse(m[1].trim())) ? new Date(m[1].trim()).toISOString() : null;
+      return { total, lastModified: st.mtime.toISOString(), size: st.size, updatedAt };
     } finally {
       await fd.close();
     }
@@ -328,8 +331,8 @@ async function readPiHeader(filePath) {
 
 function readPiFileSync(filePath) {
   try {
-    const content = fs.readFileSync(filePath, 'utf8');
-    const headerTotal = extractHeaderTotal(content);
+    const content = fs.readFileSync(filePath);
+    const headerTotal = extractHeaderTotal(content.toString('utf8', 0, 4096));
     const { digits, total } = extractPiDigits(content);
     const effectiveTotal = headerTotal > 0 ? headerTotal : Math.max(total, digits.length - 2);
     return { digits, total: effectiveTotal, lastModified: fs.statSync(filePath).mtime.toISOString() };
@@ -346,8 +349,8 @@ async function appendHistory(line) {
 /* ── Lecture d'un fichier pi (synchrone ou asynchrone) ── */
 async function readPiFile(filePath) {
   try {
-    const content = await fs.promises.readFile(filePath, 'utf8');
-    const headerTotal = extractHeaderTotal(content);
+    const content = await fs.promises.readFile(filePath);
+    const headerTotal = extractHeaderTotal(content.toString('utf8', 0, 4096));
     const { digits, total } = extractPiDigits(content);
     const effectiveTotal = headerTotal > 0 ? headerTotal : Math.max(total, digits.length - 2);
     return { digits, total: effectiveTotal };
@@ -378,9 +381,13 @@ async function refreshPiFromFile() {
     piLastModified = mtime;
     await registerChunk(mtime);
 
-    const { digits, total } = await readPiComplet();
+    // Seule la fin de l'ancienne valeur sert à reconnaître un simple prolongement :
+    // garder l'ancienne chaîne entière doublait la mémoire pendant chaque rechargement.
+    // Copie via Buffer : une sous-chaîne V8 retiendrait la chaîne d'origine.
     const oldTotal = piTotal;
-    const oldDigits = piDigits;
+    const oldLength = piDigits.length;
+    const oldTail = Buffer.from(piDigits.slice(-1000), 'latin1').toString('latin1');
+    const { digits, total } = await readPiComplet();
     piDigits = digits;
     piTotal = total;
     piDistribution = computeDistribution(digits);
@@ -399,7 +406,8 @@ async function refreshPiFromFile() {
 
     // Détection d'un NOUVEAU DÉPÔT complet (overwrite/replacement) versus un append progressif.
     // Si les décimales déjà connues ne sont plus au début du fichier, c'est un nouveau fichier.
-    const isAppend = total >= oldTotal && oldTotal > 0 && digits.startsWith(oldDigits);
+    const isAppend = total >= oldTotal && oldTotal > 0 &&
+      digits.startsWith(oldTail, oldLength - oldTail.length);
 
     if (!isAppend && (oldTotal > 0 || total > 0)) {
       // Nouveau fichier uploadé : forcer le rechargement des clients pour afficher le nouveau contenu
@@ -407,7 +415,7 @@ async function refreshPiFromFile() {
       console.log(`🔄 Nouveau dépôt détecté — reload envoyé aux clients (${total.toLocaleString('fr-FR')} décimales)`);
     } else if (total > oldTotal) {
       streamNewFileDigits(oldTotal, total);
-    } else if (total < oldTotal || digits !== oldDigits) {
+    } else if (total < oldTotal) {
       // Le fichier a été réécrit / tronqué : demander aux clients de se réinitialiser
       broadcastFile('reset', { total_decimals: piTotal });
     }
@@ -576,26 +584,19 @@ app.get('/stored', async (req, res) => {
 });
 
 app.get('/stats', async (req, res) => {
+  // En-tête seul (4 Ko) et état déjà en mémoire : relire 175 Mo à chaque appel
+  // bloquait le serveur au point que le keepalive le croyait muet.
   const filePath = resolveCompletFile();
   try {
-    const st = await fs.promises.stat(filePath);
-    const txt = await fs.promises.readFile(filePath, 'utf8');
-    let total = 0, last = null;
-    for (const l of txt.split('\n')) {
-      if (/^#\s*Nombre total de d[eé]cimales\s*:/i.test(l)) total = parseInt(l.split(':')[1].trim().replace(/,/g, ''), 10) || 0;
-      if (/^#\s*Derni[eè]re mise [aà] jour\s*:/i.test(l)) last = new Date(l.split(':').slice(1).join(':').trim()).toISOString();
-    }
-    const { total: computedTotal, digits } = extractPiDigits(txt);
-    const effectiveTotal = total > 0 ? total : Math.max(computedTotal, digits.length - 2);
+    const head = await readPiHeader(filePath);
     res.json({
-      total_digits_stored: effectiveTotal,
-      last_modified: last || piLastModified,
-      file_size_kb: Math.round(st.size / 1024 * 10) / 10,
+      total_digits_stored: head.total > 0 ? head.total : piTotal,
+      last_modified: head.updatedAt || piLastModified,
+      file_size_kb: Math.round(head.size / 1024 * 10) / 10,
       source_file: path.basename(filePath),
-      distribution: computeDistribution(digits),
+      distribution: piDistribution,
     });
-  } catch (e) {
-    if (e.code === 'ENOENT') return res.json({ total_digits_stored: piTotal, last_modified: piLastModified, file_size_kb: 0, source_file: path.basename(filePath), distribution: piDistribution });
+  } catch {
     res.status(500).json({ error: 'Erreur' });
   }
 });
@@ -691,32 +692,20 @@ app.get('/snapshots', async (req, res) => {
 });
 
 /* Télécharger un snapshot */
-app.get('/snapshot/:n', async (req, res) => {
+app.get('/snapshot/:n', (req, res) => {
   const n = parseInt(req.params.n, 10);
   const file = snapshotPath(n);
-  try {
-    const txt = await fs.promises.readFile(file, 'utf8');
-    res.setHeader('Content-Type', 'text/plain');
-    res.setHeader('Content-Disposition', `attachment; filename="pi_${n}.txt"`);
-    res.send(txt);
-  } catch (e) {
-    if (e.code === 'ENOENT') return res.status(404).send('# Snapshot non trouvé.\n');
-    res.status(500).send('Erreur.');
-  }
+  if (!fs.existsSync(file)) return res.status(404).type('text/plain').send('# Snapshot non trouvé.\n');
+  res.attachment(`pi_${n}.txt`);
+  res.sendFile(file);   // en flux : jamais le fichier entier en mémoire
 });
 
 /* Télécharger pi_complet.txt */
-app.get('/complet', async (req, res) => {
+app.get('/complet', (req, res) => {
   const filePath = resolveCompletFile();
-  try {
-    const txt = await fs.promises.readFile(filePath, 'utf8');
-    res.setHeader('Content-Type', 'text/plain');
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
-    res.send(txt);
-  } catch (e) {
-    if (e.code === 'ENOENT') return res.status(404).send('# Aucun fichier complet.\n');
-    res.status(500).send('Erreur.');
-  }
+  if (!fs.existsSync(filePath)) return res.status(404).type('text/plain').send('# Aucun fichier complet.\n');
+  res.attachment(path.basename(filePath));
+  res.sendFile(path.resolve(filePath));
 });
 
 /* Recherche d'une décimale par rang (1-based) */
