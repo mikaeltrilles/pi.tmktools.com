@@ -14,7 +14,12 @@ Le README.md décrit le fonctionnement technique ; ce fichier décrit **comment 
 ## Cycle de livraison (règle par défaut, sauf demande contraire)
 
 Pour toute modification demandée : **1) coder, 2) vérifier, 3) commit détaillé,
-4) push sur GitHub, 5) déployer en production, 6) vérifier la production.**
+4) push sur `origin`, 5) déployer en production, 6) vérifier la production.**
+
+- Dépôt : depuis le 2026-11-15, `origin` est `o2switch:repositories/pi.tmktools.com`
+  (git.tmktools.com, sur le serveur de prod) ; un `git push origin` part aussi vers
+  GitHub (remote `github`), qui n'est plus qu'un miroir. Côté serveur, `foot.tmktools.com`
+  (clone du même dépôt) a pour `origin` `/home/vote1550/repositories/pi.tmktools.com`.
 
 - Déploiement : `scripts/deploy.sh "message"` depuis la racine du dépôt. Le script
   commite ce qui reste, pousse sur `origin main`, met à jour la constante `VERSION`
