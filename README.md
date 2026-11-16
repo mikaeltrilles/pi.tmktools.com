@@ -196,6 +196,14 @@ scripts/install-remote-keepalive.sh    # (ré)installe le script et le cron sur 
 
 Relance manuelle : `ssh -F /dev/null vote1550@109.234.165.174 'cd ~/pi.tmktools.com && npx pm2 startOrRestart ecosystem.config.js && npx pm2 save'`.
 
+### Démon PM2 partagé et mise à jour
+
+Un seul démon PM2 (`~/.pm2`) fait tourner `pi-tmktools` (port 3001) et `linkfree` (port 3000). Depuis le 2026-11-16, ce démon est en v7.1.2.
+
+Pour le mettre à jour, lancer `cd ~/pi.tmktools.com && npx pm2 update` : PM2 sauvegarde la liste des applis, remplace le démon et relance les deux. Vérifier ensuite qu'il ne reste qu'un démon avec `ps -eo pid,etime,args | grep "[G]od Daemon"`.
+
+S'il en reste un ancien, l'arrêter par son PID exact avec `kill -9`. Un arrêt normal déclenche son nettoyage, qui supprimerait `pm2.pid` et les sockets du nouveau démon, partagés dans `~/.pm2`. Ne jamais utiliser `pkill -f` ni `pgrep -f` dans une session SSH : ces commandes reconnaissent aussi la ligne de commande du shell en cours et le tuent.
+
 > ⚠️ Sur ce serveur cPanel, `/usr/bin/crontab` est un wrapper CageFS : ne jamais enchaîner `( crontab -l ; echo … ) | crontab -` dans un même tube, le crontab existant est perdu. Toujours passer par un fichier : `crontab -l > f ; … ; crontab f`. Le contenu complet attendu du crontab serveur est dans `docs/crontab-serveur.txt` (`crontab ~/pi.tmktools.com/docs/crontab-serveur.txt` le réinstalle intégralement).
 
 ---
