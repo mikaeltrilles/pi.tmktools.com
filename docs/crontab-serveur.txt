@@ -22,7 +22,8 @@ prochain assemblage. Modifier le fragment, puis appliquer.
 Fragment de pi.tmktools.com (versionné ici : scripts/cron/55-pi.cron)
 ---------------------------------------------------------------------
 
-  */5 * * * * /home/vote1550/pi.tmktools.com/scripts/remote-keepalive.sh >> /home/vote1550/pi.tmktools.com/logs/keepalive.log 2>&1
+  # Désactivé le 2026-12-05 : calculs pi arrêtés, Node coupé (pm2 stop + save), sonde down n°27 en pause.
+  # */5 * * * * /home/vote1550/pi.tmktools.com/scripts/remote-keepalive.sh >> /home/vote1550/pi.tmktools.com/logs/keepalive.log 2>&1
 
 Installation ou remise en place (à lancer dans un terminal, Claude ne peut pas
 modifier de crontab en mode automatique) :
